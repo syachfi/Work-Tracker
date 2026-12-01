@@ -1035,7 +1035,7 @@
     const linked = findActionByTask(id);
     const yes = await confirmBox({
       title: 'Delete task?',
-      message: `"${t.title}" will be permanently deleted.${linked ? '\nThe related meeting action item stays — only its link to the calendar is removed.' : ''}`,
+      message: `"${t.title}"${attEnabled() ? ' and its attachments' : ''} will be permanently deleted.${linked ? '\nThe related meeting action item stays — only its link to the calendar is removed.' : ''}`,
       okText: 'Delete'
     });
     if (!yes) return;
@@ -1452,7 +1452,7 @@
     if (!m) return;
     const yes = await confirmBox({
       title: 'Delete meeting?',
-      message: `Meeting "${m.title}" and its minutes and action items will be permanently deleted.\nCalendar tasks created from its action items will not be deleted.`,
+      message: `Meeting "${m.title}" and its minutes, action items${attEnabled() ? ' and attachments' : ''} will be permanently deleted.\nCalendar tasks created from its action items will not be deleted.`,
       okText: 'Delete'
     });
     if (!yes) return;
@@ -2494,11 +2494,20 @@
       }
     }
 
-    grid.addEventListener('click', e => {
+    grid.addEventListener('click', async e => {
       const x = e.target.closest('.att-x');
       if (x) {
         const key = x.closest('.att-tile').dataset.key;
-        const i = ed.pending.findIndex(p => p.key === key);
+        const p = ed.pending.find(f => f.key === key);
+        const yes = await confirmBox({
+          title: 'Remove attachment?',
+          message: p
+            ? `"${p.file.name}" has not been saved yet and will be removed from this form.`
+            : `"${attDisplayName(key)}" will be permanently removed when you click Save.\nClick Cancel on the form to keep it.`,
+          okText: 'Remove'
+        });
+        if (!yes) return;
+        const i = ed.pending.findIndex(f => f.key === key);
         if (i >= 0) { URL.revokeObjectURL(ed.pending[i].url); ed.pending.splice(i, 1); } else ed.removed.add(key);
         return render();
       }

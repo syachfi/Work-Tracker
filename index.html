@@ -382,18 +382,18 @@
         </div>
         <div class="bc-detail" id="attUsage"></div>
         <div id="attOld"></div>
-        <div class="bc-row att-range">
-          <div>
-            <div class="bc-row-title">Remove by upload date</div>
+        <details class="att-range">
+          <summary>🗓 Remove by upload date <span class="att-old-hint">Choose dates</span></summary>
+          <div class="att-range-body">
             <div class="att-range-inputs">
               <input type="date" id="attFrom" aria-label="From date">
               <span>to</span>
               <input type="date" id="attTo" aria-label="To date">
+              <button type="button" class="btn danger-ghost small" id="attRangeBtn" disabled>🗑 Remove</button>
             </div>
             <div class="setting-desc" id="attRangeInfo"></div>
           </div>
-          <button type="button" class="btn danger-ghost small" id="attRangeBtn" disabled>🗑 Remove</button>
-        </div>
+        </details>
         <div class="bc-actions">
           <button type="button" class="btn ghost small" id="attRefreshBtn">↻ Refresh</button>
         </div>

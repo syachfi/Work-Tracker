@@ -326,7 +326,7 @@
   function refreshAfterChange() {
     fillCategoryFilter();
     if (taskDialog.open) fillTaskCategorySelect($('#t-category').value);
-    if (settingsDialog.open) renderDataInfo();
+    if (settingsDialog.open) { renderDataInfo(); renderAttAdmin(); }
     if (catDialog.open) renderCatList();
     if (aiDialog.open) renderActionItems();
     renderAll();
@@ -975,6 +975,7 @@
     $('#taskCancelBtn').textContent = readOnly ? 'Close' : 'Cancel';
     clearInvalid(taskDialog);
     taskDialog.showModal();
+    taskAtt.open(task?.id || null);
     if (!readOnly) $('#t-title').focus();
   }
 
@@ -1003,21 +1004,27 @@
       desc: $('#t-desc').value.trim()
     };
     const id = $('#t-id').value;
+    const newId = id || uid(); // id dibuat dulu: attachment task baru diunggah ke folder task ini
     const hiddenNote = ui.type === 'meeting' ? ' (The filter is showing meetings only — choose "All Agenda" to see it.)' : '';
 
-    const ok = await withButtonLoading($('#taskSubmitBtn'), () => commit(() => {
-      if (id) {
-        const t = getTask(id);
-        if (!t) throw new Error('Task not found — it may have been deleted.');
-        Object.assign(t, data);
-        syncActionFromTask(t);
-      } else {
-        state.tasks.push({ id: uid(), ...data });
-      }
-    }, {
-      success: id ? `Changes to "${data.title}" saved.` : `Task "${data.title}" added.${hiddenNote}`,
-      error: id ? 'Failed to save task changes.' : 'Failed to add task.'
-    }));
+    const ok = await withButtonLoading($('#taskSubmitBtn'), async () => {
+      if (!(await taskAtt.upload(newId))) return false;
+      const saved = await commit(() => {
+        if (id) {
+          const t = getTask(id);
+          if (!t) throw new Error('Task not found — it may have been deleted.');
+          Object.assign(t, data);
+          syncActionFromTask(t);
+        } else {
+          state.tasks.push({ id: newId, ...data });
+        }
+      }, {
+        success: id ? `Changes to "${data.title}" saved.` : `Task "${data.title}" added.${hiddenNote}`,
+        error: id ? 'Failed to save task changes.' : 'Failed to add task.'
+      });
+      await taskAtt.finish(saved);
+      return saved;
+    });
     if (ok) taskDialog.close();
   });
 
@@ -1037,7 +1044,7 @@
       const ai = findActionByTask(id);
       if (ai) ai.taskId = null;
     }, { success: `Task "${t.title}" deleted.`, error: 'Failed to delete task.' }));
-    if (ok) taskDialog.close();
+    if (ok) { taskDialog.close(); removeItemAtt('task', id); }
   });
 
   /* ================= DIALOG DETAIL HARI ================= */
@@ -1163,6 +1170,7 @@
       ${section('📝 Minutes', m.minutes ? `<div class="content">${esc(m.minutes)}</div>` : '', 'No minutes yet. Click “Edit / Write Minutes” to start writing.')}
       ${section('✅ Decisions / Conclusions', listHtml(m.decisions), 'No decisions yet.')}
       ${section(`📌 Action Items (${ais.filter(a => a.done).length}/${ais.length})`, aiTable, 'No action items yet.')}
+      ${attEnabled() ? `<div class="d-section no-print"><h3>📎 Attachments</h3><div class="md-att">${mdAtt.id === m.id ? mdAtt.html : ''}</div></div>` : ''}
     `;
   }
 
@@ -1174,6 +1182,7 @@
     if (!m) return;
     mdBody.dataset.mid = id;
     mdBody.innerHTML = meetingDetailHtml(m);
+    loadDetailAtt(id);
     if (!detailDialog.open) detailDialog.showModal();
     mdBody.scrollTop = 0;
   }
@@ -1360,6 +1369,7 @@
     $('#deleteMeetingBtn').hidden = !editing;
     clearInvalid(meetingDialog);
     meetingDialog.showModal();
+    meetingAtt.open(editing ? m.id : null); // duplikat tidak menyalin attachment
     meetingDialog.querySelector('.dialog-body').scrollTop = 0;
     $('#m-title').focus();
   }
@@ -1410,21 +1420,31 @@
     const id = editId || uid();
     const hiddenNote = ui.type === 'task' ? ' (The filter is showing tasks only — choose "All Agenda" to see it.)' : '';
 
-    const ok = await withButtonLoading($('#meetingSubmitBtn'), () => commit(() => {
-      if (editId) {
-        const m = getMeeting(editId);
-        if (!m) throw new Error('Meeting not found — it may have been deleted.');
-        Object.assign(m, data);
-      } else {
-        state.meetings.push({ id, ...data });
-      }
-    }, {
-      success: editId ? `Changes to meeting "${data.title}" saved.` : `Meeting "${data.title}" scheduled for ${fmtDate(data.date)}.${hiddenNote}`,
-      error: editId ? 'Failed to save meeting changes.' : 'Failed to add meeting.'
-    }));
+    const attChanged = meetingAtt.dirty;
+    const ok = await withButtonLoading($('#meetingSubmitBtn'), async () => {
+      if (!(await meetingAtt.upload(id))) return false;
+      const saved = await commit(() => {
+        if (editId) {
+          const m = getMeeting(editId);
+          if (!m) throw new Error('Meeting not found — it may have been deleted.');
+          Object.assign(m, data);
+        } else {
+          state.meetings.push({ id, ...data });
+        }
+      }, {
+        success: editId ? `Changes to meeting "${data.title}" saved.` : `Meeting "${data.title}" scheduled for ${fmtDate(data.date)}.${hiddenNote}`,
+        error: editId ? 'Failed to save meeting changes.' : 'Failed to add meeting.'
+      });
+      await meetingAtt.finish(saved);
+      return saved;
+    });
     if (!ok) return;
     meetingDialog.close();
-    if (detailDialog.open) { mdBody.dataset.mid = id; refreshDetailDialog(); }
+    if (detailDialog.open) {
+      mdBody.dataset.mid = id;
+      if (attChanged || mdAtt.id !== id) loadDetailAtt(id);
+      refreshDetailDialog();
+    }
   });
 
   $('#deleteMeetingBtn').addEventListener('click', async () => {
@@ -1439,7 +1459,7 @@
     const ok = await withButtonLoading($('#deleteMeetingBtn'), () => commit(() => {
       state.meetings = state.meetings.filter(x => x.id !== m.id);
     }, { success: `Meeting "${m.title}" deleted.`, error: 'Failed to delete meeting.' }));
-    if (ok) meetingDialog.close();
+    if (ok) { meetingDialog.close(); removeItemAtt('meeting', m.id); }
   });
 
   /* ================= PENGATURAN: EXPORT / IMPORT / RESET ================= */
@@ -1455,7 +1475,7 @@
       ? sortedCats().map(c => `<span class="cat-tag pill" style="--c:${esc(c.color)}"><i></i>${esc(c.name)}</span>`).join('')
       : '<span class="placeholder">No categories yet</span>';
   }
-  const openSettings = () => { renderDataInfo(); renderBackupStatus(); renderServerBackup(); loadServerBackup(); settingsDialog.showModal(); };
+  const openSettings = () => { renderDataInfo(); renderBackupStatus(); renderServerBackup(); loadServerBackup(); renderAttAdmin(); loadAttAdmin(); settingsDialog.showModal(); };
   $('#settingsBtn').addEventListener('click', openSettings);
   $('#manageCatBtn').addEventListener('click', () => openCategoryManager());
 
@@ -1620,13 +1640,23 @@
   $('#resetBtn').addEventListener('click', async () => {
     const yes = await confirmBox({
       title: 'Delete all data?',
-      message: `${plural(state.tasks.length, 'task')} and ${plural(state.meetings.length, 'meeting')} will be permanently deleted${CLOUD ? ' for everyone' : ''}. This cannot be undone.\nCategories are kept. Export your data first if you need a backup.`,
+      message: `${plural(state.tasks.length, 'task')} and ${plural(state.meetings.length, 'meeting')} will be permanently deleted${CLOUD ? ', with their attachments, for everyone' : ''}. This cannot be undone.\nCategories are kept. Export your data first if you need a backup.`,
       okText: 'Delete all'
     });
     if (!yes) return;
-    await runWithLoading('Deleting data...', () => commit(() => {
-      state = { categories: state.categories, tasks: [], meetings: [] };
-    }, { success: 'All tasks and meetings deleted.', error: 'Failed to delete data.' }));
+    await runWithLoading('Deleting data...', async () => {
+      const ok = await commit(() => {
+        state = { categories: state.categories, tasks: [], meetings: [] };
+      }, { success: 'All tasks and meetings deleted.', error: 'Failed to delete data.' });
+      if (!ok || !attEnabled()) return;
+      try {
+        const files = await listAtt('');
+        if (files.length) await removeAtt(files.map(f => f.path));
+      } catch (err) {
+        console.error(err);
+        notify('warning', `The data was deleted, but some attachments could not be removed. Remove them in ⚙️ Settings → Attachments. ${attErrorText(err)}`, 'Attachments not removed');
+      }
+    });
   });
 
   /* ================= BACKUP OTOMATIS KE FILE ================= */
@@ -2069,6 +2099,7 @@
       refreshAfterChange();
       offerLocalUpload();
       loadServerBackup();
+      checkOldAttachments();
     }
   }
 
@@ -2262,6 +2293,405 @@
     loadUsers();
   });
 
+  /* ================= ATTACHMENT (PDF / gambar pada task & meeting) ================= */
+  // File disimpan di bucket Supabase Storage PRIVAT "attachments": task/<id>/<acak>_<nama>.
+  // Hanya editor/admin/super admin yang bisa melihat, mengunggah & menghapus (diatur RLS di database).
+  // Nama file sengaja TIDAK disimpan di data task/meeting (data itu bisa dibaca publik).
+  const ATT = {
+    bucket: 'attachments',
+    max: 5,                                  // file per task/meeting
+    maxBytes: 5 * 1024 * 1024,               // per file (sama dengan batas bucket)
+    imgMax: 1920,                            // sisi terpanjang gambar setelah dikompres (px)
+    keepRaw: 600 * 1024,                     // gambar kecil (≤ 600 KB & tidak perlu diperkecil) tidak dikompres
+    quota: (Number(CFG.storageQuotaMB) || 1024) * 1024 * 1024,
+    oldYears: 2
+  };
+  const ATT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'];
+  const attEnabled = () => CLOUD && can('edit');
+  const attDisplayName = path => { const seg = path.split('/').pop(); const i = seg.indexOf('_'); return i >= 0 ? seg.slice(i + 1) : seg; };
+  const attIsImage = (type, name) => /^image\//.test(type || '') || /\.(png|jpe?g|webp|gif)$/i.test(name || '');
+  const fmtBytes = n => n < 1024 ? `${n} B`
+    : n < 1048576 ? `${Math.round(n / 1024)} KB`
+    : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB`
+    : `${(n / 1073741824).toFixed(2)} GB`;
+  const safeFileName = name => {
+    const m = String(name || '').match(/^(.*?)(\.[A-Za-z0-9]{1,8})?$/);
+    const base = (m[1] || '').normalize('NFKD').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_')
+      .replace(/^[._-]+|[._-]+$/g, '').slice(0, 80) || 'file';
+    return base + (m[2] || '').toLowerCase();
+  };
+  const attErrorText = err => err?.code === 'PGRST202'
+    ? 'Attachments are not set up yet. Run the latest supabase/schema.sql in Supabase → SQL Editor.'
+    : cloudErrorText(err);
+
+  async function listAtt(prefix = '') {
+    const { data, error } = await sb.rpc('list_attachments', { p_prefix: prefix });
+    if (error) throw error;
+    return (data || []).map(r => ({ path: r.name, size: Number(r.size) || 0, type: r.mimetype || '', at: r.created_at }));
+  }
+  async function signAtt(paths) {
+    if (!paths.length) return {};
+    const { data, error } = await sb.storage.from(ATT.bucket).createSignedUrls(paths, 3600);
+    if (error) throw error;
+    return Object.fromEntries((data || []).filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]));
+  }
+  async function removeAtt(paths) {
+    for (let i = 0; i < paths.length; i += 100) {
+      const part = paths.slice(i, i + 100);
+      const { data, error } = await sb.storage.from(ATT.bucket).remove(part);
+      if (error) throw error;
+      if ((data || []).length < part.length) throw Object.assign(new Error('Delete was not allowed.'), { code: '42501' });
+    }
+  }
+  // Hapus semua attachment milik task/meeting yang dihapus (jika gagal: beri tahu, data tetap terhapus)
+  async function removeItemAtt(kind, id) {
+    if (!attEnabled()) return;
+    try {
+      const files = await listAtt(`${kind}/${id}/`);
+      if (files.length) await removeAtt(files.map(f => f.path));
+    } catch (err) {
+      console.error(err);
+      notify('warning', `The ${kind} was deleted, but its attachments could not be removed. Remove them later in ⚙️ Settings → Attachments. ${attErrorText(err)}`, 'Attachments not removed');
+    }
+  }
+
+  // Gambar besar diperkecil & dijadikan JPEG agar hemat storage (teks screenshot tetap terbaca)
+  async function shrinkImage(file) {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type) || !window.createImageBitmap) return file;
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch (e) { return file; }
+    const scale = Math.min(1, ATT.imgMax / Math.max(bmp.width, bmp.height));
+    if (scale === 1 && file.size <= ATT.keepRaw) { bmp.close?.(); return file; }
+    const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; // latar putih untuk bagian transparan
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(bmp, 0, 0, w, h);
+    bmp.close?.();
+    // Foto lebih kecil sebagai JPEG, screenshot (warna rata) sering lebih kecil & tajam sebagai PNG → pilih yang terkecil
+    const toBlob = (type, q) => new Promise(r => canvas.toBlob(r, type, q));
+    const [jpg, png] = await Promise.all([toBlob('image/jpeg', 0.85), toBlob('image/png')]);
+    const best = [jpg, png].filter(Boolean).sort((a, b) => a.size - b.size)[0];
+    if (!best || best.size >= file.size) return file;
+    const ext = best.type === 'image/png' ? '.png' : '.jpg';
+    return new File([best], file.name.replace(/\.[^.]+$/, '') + ext, { type: best.type });
+  }
+
+  function attTileHtml({ key, name, size, url, image, isNew }, editable) {
+    return `<div class="att-tile${isNew ? ' new' : ''}" data-key="${esc(key)}">
+      <a class="att-thumb" href="${esc(url || '#')}" target="_blank" rel="noopener" title="Open ${esc(name)}">
+        ${image && url ? `<img src="${esc(url)}" alt="" loading="lazy">` : `<span class="att-icon">${image ? '🖼' : 'PDF'}</span>`}
+      </a>
+      <div class="att-meta">
+        <span class="att-name" title="${esc(name)}">${esc(name)}</span>
+        <span class="att-size">${fmtBytes(size)}${isNew ? ' · not saved yet' : ''}</span>
+      </div>
+      ${editable ? '<button type="button" class="icon-btn sm danger att-x" title="Remove">✕</button>' : ''}
+    </div>`;
+  }
+
+  // Kolom attachment di form task / meeting. File baru baru diunggah saat tombol Save ditekan.
+  function attEditor(root, kind, dialog) {
+    root.innerHTML = `
+      <div class="att-label">📎 Attachments <small>(PDF or image · up to ${ATT.max} files · max ${fmtBytes(ATT.maxBytes)} each)</small></div>
+      <div class="att-grid"></div>
+      <div class="att-drop" tabindex="0" role="button">
+        <span><b>Drop files here</b>, <span class="link-btn">browse</span>, or paste a screenshot (Ctrl+V)</span>
+        <input type="file" multiple accept="${ATT_TYPES.join(',')},.pdf" hidden>
+      </div>`;
+    const grid = $('.att-grid', root), drop = $('.att-drop', root), input = $('input', root);
+    const ed = { id: null, existing: [], urls: {}, pending: [], removed: new Set(), uploaded: [], status: '', seq: 0 };
+    const count = () => ed.existing.filter(f => !ed.removed.has(f.path)).length + ed.pending.length;
+
+    function render() {
+      const tiles = [
+        ...ed.existing.filter(f => !ed.removed.has(f.path)).map(f => attTileHtml({
+          key: f.path, name: attDisplayName(f.path), size: f.size, url: ed.urls[f.path], image: attIsImage(f.type, f.path)
+        }, true)),
+        ...ed.pending.map(p => attTileHtml({ key: p.key, name: p.file.name, size: p.file.size, url: p.url, image: attIsImage(p.file.type), isNew: true }, true))
+      ];
+      grid.innerHTML = ed.status ? `<div class="att-status">${ed.status}</div>` : tiles.join('');
+      drop.hidden = !!ed.status || count() >= ATT.max; // sembunyikan saat memuat/gagal atau sudah penuh
+    }
+
+    function clear() {
+      ed.pending.forEach(p => URL.revokeObjectURL(p.url));
+      Object.assign(ed, { id: null, existing: [], urls: {}, pending: [], removed: new Set(), uploaded: [], status: '' });
+      ed.seq++;
+    }
+
+    async function open(id) {
+      clear();
+      ed.id = id;
+      root.hidden = !attEnabled();
+      if (!id || !attEnabled()) return render();
+      const seq = ed.seq;
+      ed.status = '<span class="placeholder">Loading attachments...</span>';
+      render();
+      try {
+        const files = await listAtt(`${kind}/${id}/`);
+        const urls = await signAtt(files.map(f => f.path));
+        if (seq !== ed.seq) return; // form sudah ditutup / dibuka untuk item lain
+        Object.assign(ed, { existing: files, urls, status: '' });
+      } catch (err) {
+        console.error(err);
+        if (seq !== ed.seq) return;
+        ed.status = `<span class="txt-danger">Could not load attachments. ${esc(attErrorText(err))}</span>`;
+      }
+      render();
+    }
+
+    async function add(fileList, { pasted = false } = {}) {
+      if (!attEnabled()) return;
+      const problems = [];
+      for (let file of [...fileList]) {
+        if (count() >= ATT.max) { problems.push(`Only ${ATT.max} attachments per item.`); break; }
+        let type = file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : '');
+        if (!ATT_TYPES.includes(type)) { problems.push(`"${file.name}" is not a PDF or image (PNG, JPG, WEBP, GIF).`); continue; }
+        if (pasted && (!file.name || /^image\.\w+$/i.test(file.name))) {
+          const n = new Date();
+          file = new File([file], `screenshot-${todayKey()}-${pad(n.getHours())}${pad(n.getMinutes())}${pad(n.getSeconds())}.${type.split('/')[1].replace('jpeg', 'jpg')}`, { type });
+        } else if (file.type !== type) {
+          file = new File([file], file.name, { type });
+        }
+        if (type !== 'application/pdf') file = await shrinkImage(file);
+        if (file.size > ATT.maxBytes) { problems.push(`"${file.name}" is ${fmtBytes(file.size)} — the limit is ${fmtBytes(ATT.maxBytes)}.`); continue; }
+        ed.pending.push({ key: 'new-' + uid(), file, url: URL.createObjectURL(file) });
+      }
+      render();
+      if (problems.length) notify('warning', problems.join(' '), 'Some files were not added');
+    }
+
+    // Dipanggil sebelum data disimpan. false = gagal (pesan sudah ditampilkan, data jangan disimpan).
+    async function upload(id) {
+      ed.uploaded = [];
+      for (const p of ed.pending) {
+        const path = `${kind}/${id}/${uid()}_${safeFileName(p.file.name)}`;
+        const { error } = await sb.storage.from(ATT.bucket).upload(path, p.file, { contentType: p.file.type, upsert: false });
+        if (error) {
+          console.error(error);
+          await removeAtt(ed.uploaded).catch(() => {});
+          ed.uploaded = [];
+          notify('error', `"${p.file.name}" could not be uploaded, so nothing was saved. ${error.message || attErrorText(error)}`, 'Upload failed');
+          return false;
+        }
+        ed.uploaded.push(path);
+      }
+      return true;
+    }
+
+    // Dipanggil setelah data disimpan (saved=true) atau gagal disimpan (saved=false)
+    async function finish(saved) {
+      if (!saved) { await removeAtt(ed.uploaded).catch(() => {}); ed.uploaded = []; return; }
+      const gone = [...ed.removed];
+      if (gone.length) {
+        try { await removeAtt(gone); } catch (err) {
+          console.error(err);
+          notify('warning', `Changes were saved, but ${plural(gone.length, 'attachment')} could not be removed. ${attErrorText(err)}`, 'Attachment not removed');
+        }
+      }
+    }
+
+    grid.addEventListener('click', e => {
+      const x = e.target.closest('.att-x');
+      if (x) {
+        const key = x.closest('.att-tile').dataset.key;
+        const i = ed.pending.findIndex(p => p.key === key);
+        if (i >= 0) { URL.revokeObjectURL(ed.pending[i].url); ed.pending.splice(i, 1); } else ed.removed.add(key);
+        return render();
+      }
+      const a = e.target.closest('.att-thumb');
+      if (a && a.getAttribute('href') === '#') e.preventDefault();
+    });
+    drop.addEventListener('click', () => input.click());
+    drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+    input.addEventListener('change', () => { add(input.files); input.value = ''; });
+    drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); add(e.dataTransfer.files); });
+    // Paste screenshot di mana saja dalam form (teks biasa tetap ter-paste seperti biasa)
+    dialog.addEventListener('paste', e => {
+      if (!attEnabled() || root.hidden) return;
+      const files = [...(e.clipboardData?.files || [])];
+      if (!files.length) return;
+      e.preventDefault();
+      add(files, { pasted: true });
+    });
+    dialog.addEventListener('close', clear);
+
+    return { open, upload, finish, get dirty() { return ed.pending.length > 0 || ed.removed.size > 0; } };
+  }
+
+  const taskAtt = attEditor($('#t-att'), 'task', taskDialog);
+  const meetingAtt = attEditor($('#m-att'), 'meeting', meetingDialog);
+
+  // Attachment di Detail Meeting (hanya lihat). Disimpan sementara agar tidak berkedip saat data diperbarui.
+  const mdAtt = { id: null, html: '' };
+  async function loadDetailAtt(id) {
+    if (!attEnabled()) return;
+    mdAtt.id = id;
+    mdAtt.html = '<span class="placeholder">Loading attachments...</span>';
+    const show = () => { const el = $('.md-att', mdBody); if (el && mdBody.dataset.mid === id) el.innerHTML = mdAtt.html; };
+    show();
+    try {
+      const files = await listAtt(`meeting/${id}/`);
+      const urls = await signAtt(files.map(f => f.path));
+      if (mdAtt.id !== id) return;
+      mdAtt.html = files.length
+        ? `<div class="att-grid">${files.map(f => attTileHtml({ key: f.path, name: attDisplayName(f.path), size: f.size, url: urls[f.path], image: attIsImage(f.type, f.path) }, false)).join('')}</div>`
+        : '<div class="placeholder">No attachments. Add them via “Edit / Write Minutes”.</div>';
+    } catch (err) {
+      console.error(err);
+      if (mdAtt.id !== id) return;
+      mdAtt.html = `<div class="txt-danger">Could not load attachments. ${esc(attErrorText(err))}</div>`;
+    }
+    show();
+  }
+
+  /* ---------- Settings → Attachments: pemakaian storage, file > 2 tahun, hapus per rentang tanggal ---------- */
+  const attAdmin = { files: null, error: null, busy: false };
+  const attOldCutoff = () => { const d = new Date(); d.setFullYear(d.getFullYear() - ATT.oldYears); return d; };
+  const attOld = files => { const cut = attOldCutoff(); return files.filter(f => new Date(f.at) < cut); };
+  const sumSize = files => files.reduce((s, f) => s + f.size, 0);
+
+  function attOwnerLabel(path) {
+    const [kind, id] = path.split('/');
+    const item = kind === 'task' ? getTask(id) : getMeeting(id);
+    const what = kind === 'task' ? 'Task' : 'Meeting';
+    return item ? `${what} “${esc(item.title)}” · ${fmtShort(item.date)}` : `${what} <i>(deleted)</i>`;
+  }
+
+  async function loadAttAdmin({ quiet = true } = {}) {
+    if (!CLOUD || !can('admin') || attAdmin.busy) return null;
+    attAdmin.busy = true;
+    renderAttAdmin();
+    try {
+      attAdmin.files = await listAtt('');
+      attAdmin.error = null;
+    } catch (err) {
+      console.error(err);
+      attAdmin.error = err;
+      if (!quiet) notify('error', `Could not load attachments. ${attErrorText(err)}`);
+    } finally {
+      attAdmin.busy = false;
+      renderAttAdmin();
+    }
+    return attAdmin.files;
+  }
+
+  function attRangeFiles() {
+    const from = $('#attFrom').value, to = $('#attTo').value;
+    if (!attAdmin.files || (!from && !to)) return [];
+    return attAdmin.files.filter(f => {
+      const k = toKey(new Date(f.at));
+      return (!from || k >= from) && (!to || k <= to);
+    });
+  }
+
+  function renderAttRange() {
+    const from = $('#attFrom').value, to = $('#attTo').value;
+    const sel = attRangeFiles();
+    $('#attRangeInfo').innerHTML = !from && !to ? 'Choose a start and/or end date.'
+      : from && to && from > to ? '<span class="txt-danger">The start date is after the end date.</span>'
+      : sel.length ? `<b>${plural(sel.length, 'file')}</b> · ${fmtBytes(sumSize(sel))} uploaded in this range.`
+      : 'No attachments were uploaded in this range.';
+    $('#attRangeBtn').disabled = !sel.length || (from && to && from > to);
+  }
+
+  function renderAttAdmin() {
+    if (!CLOUD) return;
+    const status = $('#attStatus'), usage = $('#attUsage'), old = $('#attOld');
+    if (attAdmin.error && !attAdmin.files) {
+      status.className = 'bc-status warn'; status.textContent = 'Not ready';
+      usage.innerHTML = `<span class="txt-danger">${esc(attErrorText(attAdmin.error))}</span>`;
+      old.innerHTML = '';
+      return renderAttRange();
+    }
+    if (!attAdmin.files) {
+      status.className = 'bc-status'; status.textContent = 'Checking...';
+      usage.innerHTML = '<span class="placeholder">Checking storage...</span>';
+      old.innerHTML = '';
+      return renderAttRange();
+    }
+    const files = attAdmin.files, used = sumSize(files), pct = Math.min(100, used / ATT.quota * 100);
+    const level = pct >= 90 ? 'error' : pct >= 70 ? 'warn' : 'ok';
+    const owners = new Set(files.map(f => f.path.split('/').slice(0, 2).join('/'))).size;
+    status.className = `bc-status ${level}`;
+    status.textContent = level === 'error' ? 'Almost full' : level === 'warn' ? 'Filling up' : '● OK';
+    usage.innerHTML = `
+      <div class="att-usage-top"><b>${fmtBytes(used)}</b> of ${fmtBytes(ATT.quota)} used <span>${pct < 1 && used ? '<1' : Math.round(pct)}%</span></div>
+      <div class="att-bar ${level}"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <div class="setting-desc">${plural(files.length, 'file')}${owners ? ` across ${owners} ${owners === 1 ? 'task or meeting' : 'tasks and meetings'}` : ''}.
+        ${level !== 'ok' ? '<span class="txt-warn">Remove old attachments below to free up space.</span>' : ''}</div>`;
+
+    const olds = attOld(files);
+    const wasOpen = $('details', old)?.open; // tetap terbuka saat data diperbarui
+    old.innerHTML = !olds.length
+      ? `<div class="att-old-none">✓ No attachments older than ${ATT.oldYears} years.</div>`
+      : `<details class="att-old"${wasOpen ? ' open' : ''}>
+          <summary>⚠ <b>${plural(olds.length, 'attachment')}</b> ${olds.length === 1 ? 'is' : 'are'} more than ${ATT.oldYears} years old · ${fmtBytes(sumSize(olds))} <span class="att-old-hint">Show details</span></summary>
+          <div class="att-old-list">${olds.map(f => `
+            <div class="att-old-row">
+              <div class="att-old-main">
+                <span class="att-name" title="${esc(attDisplayName(f.path))}">${attIsImage(f.type, f.path) ? '🖼' : '📄'} ${esc(attDisplayName(f.path))}</span>
+                <span class="att-old-owner">${attOwnerLabel(f.path)}</span>
+              </div>
+              <span class="att-old-when">Uploaded ${fmtShort(toKey(new Date(f.at)))} · ${fmtBytes(f.size)}</span>
+            </div>`).join('')}
+          </div>
+          <div class="bc-actions">
+            <button type="button" class="btn danger-ghost small" id="attOldBtn">🗑 Remove all ${plural(olds.length, 'file')} (${fmtBytes(sumSize(olds))})</button>
+          </div>
+        </details>`;
+    renderAttRange();
+  }
+
+  async function removeAttFiles(files, label) {
+    if (!files.length) return;
+    const yes = await confirmBox({
+      title: `Remove ${plural(files.length, 'attachment')}?`,
+      message: `${label}\n${plural(files.length, 'file')} (${fmtBytes(sumSize(files))}) will be removed from WorkTrack. The tasks and meetings stay.\nCopies already saved by the Google Drive backup are kept in Drive.`,
+      okText: 'Remove'
+    });
+    if (!yes) return;
+    try {
+      await runWithLoading('Removing attachments...', () => removeAtt(files.map(f => f.path)));
+      notify('success', `${plural(files.length, 'attachment')} removed · ${fmtBytes(sumSize(files))} freed.`);
+    } catch (err) {
+      console.error(err);
+      notify('error', `Could not remove the attachments. ${attErrorText(err)}`);
+    }
+    await loadAttAdmin();
+    if (detailDialog.open) loadDetailAtt(mdBody.dataset.mid);
+  }
+
+  $('#attOld').addEventListener('click', e => {
+    if (e.target.closest('#attOldBtn')) removeAttFiles(attOld(attAdmin.files || []), `All attachments uploaded more than ${ATT.oldYears} years ago.`);
+  });
+  $('#attFrom').addEventListener('input', renderAttRange);
+  $('#attTo').addEventListener('input', renderAttRange);
+  $('#attRangeBtn').addEventListener('click', () => {
+    const from = $('#attFrom').value, to = $('#attTo').value;
+    const range = from && to ? `${fmtShort(from)} – ${fmtShort(to)}` : from ? `from ${fmtShort(from)}` : `until ${fmtShort(to)}`;
+    removeAttFiles(attRangeFiles(), `Attachments uploaded ${range}.`);
+  });
+  $('#attRefreshBtn').addEventListener('click', () => loadAttAdmin({ quiet: false }));
+
+  // Admin diberi tahu (maks. sekali sehari) jika ada attachment yang sudah lewat 2 tahun
+  async function checkOldAttachments() {
+    const KEY = 'worktrack-att-old-notified';
+    if (!CLOUD || !can('admin') || localStorage.getItem(KEY) === todayKey()) return;
+    const files = await loadAttAdmin();
+    if (!files) return;
+    try { localStorage.setItem(KEY, todayKey()); } catch (e) { /* abaikan */ }
+    const olds = attOld(files);
+    if (olds.length) {
+      notify('warning', `${plural(olds.length, 'attachment')} (${fmtBytes(sumSize(olds))}) ${olds.length === 1 ? 'is' : 'are'} more than ${ATT.oldYears} years old. Review or remove them in ⚙️ Settings → Attachments.`, 'Old attachments');
+    }
+  }
+
   /* ================= STATUS BACKUP HARIAN (Google Apps Script → Drive) ================= */
   // Script backup melapor ke tabel backup_log setelah setiap backup. Hanya admin yang bisa membacanya.
   const LATE_MS = 8 * 3600e3; // jeda terpanjang antar jadwal 6 jam (06→12); > 8 jam tanpa backup = terlambat
@@ -2306,7 +2736,7 @@
 
     const V = {
       loading: ['', 'Checking...', 'Checking the latest backup...', '', ''],
-      ok: ['ok', '● Active', `Last backup: <b>${srv.last && when(srv.last)}</b> · ${srv.last && counts(srv.last)}.<br>Runs every day around 01:00, 06:00, 12:00, 15:00 and 21:00.`,
+      ok: ['ok', '● Active', `Last backup: <b>${srv.last && when(srv.last)}</b> · ${srv.last && counts(srv.last)}.<br>Runs every day around 01:00, 06:00, 12:00, 15:00 and 21:00.${srv.last?.message ? `<br><span class="txt-warn">${esc(srv.last.message)}</span>` : ''}`,
         'ok', `🛡 Backup ✓ ${srv.last && when(srv.last)}`],
       late: ['warn', 'Late', `<span class="txt-warn">No backup in over 8 hours.</span>${lastOkLine}<br>The schedule may have stopped — open the Apps Script and run <b>pasangJadwal</b> again.`,
         'warn', '🛡 Backup late'],

@@ -6,6 +6,9 @@
  * Google Drive Anda:
  *  - worktrack-backup.json         : file utama, selalu berisi data terbaru.
  *  - worktrack-YYYY-MM-DD-HH.json  : salinan tiap jadwal (HH = jam), disimpan KEEP_DAYS hari.
+ *  - folder "attachments"          : salinan file attachment (PDF/gambar). Hanya file baru yang
+ *                                    diunduh; file yang sudah dihapus di WorkTrack TETAP disimpan
+ *                                    di sini sebagai arsip. Deskripsi tiap file = lokasinya di WorkTrack.
  * Berjalan di server Google — tidak perlu ada yang membuka website.
  * Format file sama dengan Export, jadi bisa dipulihkan lewat ⚙️ Settings → Import.
  *
@@ -23,6 +26,9 @@
  *  5. Cek folder Drive: harus ada worktrack-backup.json dan worktrack-<tanggal hari ini>-<jam>.json.
  *     Di website: ⚙️ Settings → Backup harus menunjukkan "● Active".
  *
+ * ATTACHMENT: butuh Edge Function "attachment-backup" (file supabase/functions/attachment-backup/index.ts,
+ * cara pasang ada di atas file itu) dan BACKUP_TOKEN. Tanpa itu, data tetap di-backup, attachment dilewati.
+ *
  * Jika backup gagal, Google otomatis mengirim email pemberitahuan ke akun Anda,
  * dan website menampilkan "Backup failed".
  * Untuk menghentikan: jalankan fungsi "hapusJadwal".
@@ -38,6 +44,7 @@ const JAM_BACKUP = [1, 6, 12, 15, 21];      // jam-jam backup setiap hari (0–2
 const KEEP_DAYS = 30;                       // salinan harian lebih lama dari ini dipindah ke Trash
 const MAIN_FILE = 'worktrack-backup.json';
 const TABLES = ['categories', 'tasks', 'meetings'];
+const ATTACH_FOLDER = 'attachments';        // subfolder untuk salinan attachment
 
 // Dijalankan otomatis pada setiap jam di JAM_BACKUP. Hasilnya (berhasil/gagal) dilaporkan ke website.
 function backupHarian() {
@@ -48,7 +55,59 @@ function backupHarian() {
     lapor(false, null, String((err && err.message) || err));
     throw err; // supaya Google juga mengirim email pemberitahuan
   }
-  return { terlapor: lapor(true, data, null) };
+  // Attachment dibackup terpisah: kalau gagal, backup data tetap dianggap berhasil (catatan dikirim ke website)
+  let catatan = null;
+  try {
+    catatan = backupLampiran();
+  } catch (err) {
+    catatan = 'Attachments not backed up: ' + String((err && err.message) || err);
+    Logger.log(catatan);
+  }
+  return { terlapor: lapor(true, data, catatan) };
+}
+
+// Salin attachment baru dari WorkTrack ke subfolder Drive. Mengembalikan catatan singkat (atau null).
+function backupLampiran() {
+  if (!BACKUP_TOKEN || BACKUP_TOKEN.indexOf('GANTI_') === 0) return null;
+  const folder = DriveApp.getFolderById(FOLDER_ID);
+  const sub = folder.getFoldersByName(ATTACH_FOLDER);
+  const dir = sub.hasNext() ? sub.next() : folder.createFolder(ATTACH_FOLDER);
+
+  // File yang sudah ada di Drive (lokasi aslinya di WorkTrack disimpan di deskripsi file)
+  const have = [];
+  const it = dir.getFiles();
+  while (it.hasNext()) { const d = it.next().getDescription(); if (d) have.push(d); }
+
+  const res = UrlFetchApp.fetch(SUPABASE_URL + '/functions/v1/attachment-backup', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { apikey: SUPABASE_KEY },
+    payload: JSON.stringify({ token: BACKUP_TOKEN, have: have }),
+    muteHttpExceptions: true
+  });
+  const code = res.getResponseCode();
+  if (code === 404) return 'Attachments not backed up: Edge Function "attachment-backup" is not deployed yet.';
+  if (code !== 200) throw new Error('HTTP ' + code + ': ' + res.getContentText().slice(0, 200));
+  const out = JSON.parse(res.getContentText());
+
+  let saved = 0, failed = 0;
+  (out.files || []).forEach(function (f) {
+    try {
+      const r = UrlFetchApp.fetch(f.url, { muteHttpExceptions: true });
+      if (r.getResponseCode() !== 200) throw new Error('HTTP ' + r.getResponseCode());
+      const parts = f.path.split('/');               // task/<id>/<acak>_<nama file>
+      const name = parts[parts.length - 1].replace(/^[a-z0-9]+_/, '');
+      dir.createFile(r.getBlob().setName(parts[0] + ' - ' + name)).setDescription(f.path);
+      saved++;
+    } catch (e) {
+      failed++;
+      Logger.log('Gagal menyalin attachment %s: %s', f.path, e);
+    }
+  });
+  Logger.log('Attachment: %s baru disalin, %s gagal, %s menunggu jadwal berikutnya (total di WorkTrack: %s).',
+    saved, failed, Math.max(0, (out.missing || 0) - saved - failed), out.total || 0);
+  if (failed) return 'Attachments: ' + saved + ' copied, ' + failed + ' failed (will retry next run).';
+  return null;
 }
 
 // Kirim status backup ke WorkTrack (tabel backup_log). Mengembalikan true jika diterima.

@@ -754,3 +754,51 @@ body.cloud:not(.can-edit) .day { cursor: default; }
 @media (max-width: 560px) {
   .bc-row { flex-direction: column; align-items: stretch; }
 }
+
+/* ================= ATTACHMENT ================= */
+.att-label { font-weight: 600; }
+.att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.att-grid:empty { display: none; }
+.att-status { grid-column: 1 / -1; font-size: 13px; }
+.att-tile { position: relative; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); }
+.att-tile.new { border-style: dashed; border-color: var(--primary); }
+.att-thumb { display: flex; align-items: center; justify-content: center; height: 96px; background: var(--surface-2); text-decoration: none; overflow: hidden; }
+.att-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.att-icon { font-size: 13px; font-weight: 800; letter-spacing: .05em; color: var(--high); background: var(--high-soft); padding: 8px 10px; border-radius: 8px; }
+.att-meta { display: flex; flex-direction: column; padding: 6px 8px; min-width: 0; }
+.att-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-size { font-size: 11px; color: var(--muted); }
+.att-x { position: absolute; top: 4px; right: 4px; background: rgba(255, 255, 255, .92); box-shadow: 0 1px 3px rgba(0, 0, 0, .15); }
+.att-drop {
+  display: flex; align-items: center; justify-content: center; text-align: center; min-height: 56px; padding: 10px 12px;
+  border: 1.5px dashed var(--border); border-radius: 10px; background: var(--surface-2);
+  color: var(--muted); font-size: 13px; font-weight: 400; cursor: pointer; transition: border-color .15s, background .15s;
+}
+.att-drop:hover, .att-drop:focus-visible, .att-drop.over { border-color: var(--primary); background: var(--primary-soft); outline: none; }
+.att-drop b { color: var(--text); }
+
+/* Settings → Attachments */
+.att-usage-top { display: flex; align-items: baseline; gap: 6px; }
+.att-usage-top span { margin-left: auto; font-weight: 700; }
+.att-bar { height: 8px; border-radius: 99px; background: #e8ebf2; overflow: hidden; margin: 6px 0; }
+.att-bar i { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--low); }
+.att-bar.warn i { background: var(--med); }
+.att-bar.error i { background: var(--high); }
+.att-old-none { font-size: 13px; color: var(--low); }
+.att-old { border: 1px solid #f3dca8; background: var(--med-soft); border-radius: 10px; padding: 0 12px; }
+.att-old summary { cursor: pointer; padding: 10px 0; font-size: 13px; color: #7a5200; list-style-position: inside; }
+.att-old-hint { float: right; font-size: 12px; font-weight: 600; color: var(--primary); }
+.att-old[open] .att-old-hint { visibility: hidden; }
+.att-old-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; padding-bottom: 8px; }
+.att-old-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; background: var(--surface); }
+.att-old-main { display: flex; flex-direction: column; min-width: 0; }
+.att-old-owner, .att-old-when { font-size: 11px; color: var(--muted); }
+.att-old-when { white-space: nowrap; }
+.att-old .bc-actions { padding-bottom: 10px; }
+.att-range-inputs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 4px; font-size: 13px; color: var(--muted); }
+.att-range-inputs input { height: 32px; border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; background: var(--surface); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 560px) {
+  .att-grid { grid-template-columns: repeat(2, 1fr); }
+  .att-old-row { flex-direction: column; align-items: flex-start; }
+}

@@ -313,6 +313,70 @@ begin
   end loop;
 end $$;
 
+-- ---------- Attachments (PDF / images on tasks and meetings) ----------
+-- Files live in a PRIVATE storage bucket. Only editors, admins and the super admin can
+-- see, upload or remove them (viewers and visitors cannot, not even with a direct link).
+-- File names are NOT stored in the public task/meeting data; the bucket is the only record.
+-- Path of each file: task/<task id>/<random>_<file name>  or  meeting/<meeting id>/...
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('attachments', 'attachments', false, 5242880,
+        array['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'])
+on conflict (id) do update
+  set public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "attachments editor read" on storage.objects;
+create policy "attachments editor read" on storage.objects for select to authenticated
+  using (bucket_id = 'attachments' and public.my_role() in ('editor', 'admin', 'super_admin'));
+
+drop policy if exists "attachments editor upload" on storage.objects;
+create policy "attachments editor upload" on storage.objects for insert to authenticated
+  with check (bucket_id = 'attachments'
+              and public.my_role() in ('editor', 'admin', 'super_admin')
+              and name ~ '^(task|meeting)/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_][A-Za-z0-9._-]{0,120}$');
+
+drop policy if exists "attachments editor delete" on storage.objects;
+create policy "attachments editor delete" on storage.objects for delete to authenticated
+  using (bucket_id = 'attachments' and public.my_role() in ('editor', 'admin', 'super_admin'));
+
+-- List attachments (all, or one task/meeting with p_prefix = 'task/<id>/'). Editors and above.
+create or replace function public.list_attachments(p_prefix text default '')
+returns table (name text, size bigint, mimetype text, created_at timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if public.my_role() not in ('editor', 'admin', 'super_admin') then
+    raise exception 'Only editors and admins can see attachments.' using errcode = '42501';
+  end if;
+  return query
+    select o.name, coalesce((o.metadata ->> 'size')::bigint, 0), o.metadata ->> 'mimetype', o.created_at
+      from storage.objects o
+     where o.bucket_id = 'attachments'
+       and o.name like replace(replace(coalesce(p_prefix, ''), '%', ''), '_', '\_') || '%'
+     order by o.created_at;
+end $$;
+revoke execute on function public.list_attachments(text) from public, anon;
+grant execute on function public.list_attachments(text) to authenticated;
+
+-- Used by the "attachment-backup" Edge Function (Drive backup). Needs the backup key.
+create or replace function public.backup_attachment_list(p_token text)
+returns table (name text, size bigint, created_at timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if p_token is null or not exists (
+    select 1 from private.backup_token
+    where token_hash = encode(sha256(convert_to(p_token, 'UTF8')), 'hex')) then
+    raise exception 'Invalid backup key.' using errcode = '42501';
+  end if;
+  return query
+    select o.name, coalesce((o.metadata ->> 'size')::bigint, 0), o.created_at
+      from storage.objects o
+     where o.bucket_id = 'attachments'
+     order by o.created_at;
+end $$;
+revoke execute on function public.backup_attachment_list(text) from public, anon, authenticated;
+grant execute on function public.backup_attachment_list(text) to service_role;
+
 -- =====================================================================
 -- AFTER running this file:
 --   1. Open the WorkTrack site → Sign in → Create account with YOUR email.

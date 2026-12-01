@@ -6,5 +6,7 @@
 // Biarkan kosong untuk memakai mode lokal (data hanya di browser ini).
 window.WORKTRACK_CONFIG = {
   supabaseUrl: 'https://chpxkngvuhrpblcsmkyo.supabase.co',
-  supabaseAnonKey: 'sb_publishable_sVOlHCe58TaO4f5PCntMKQ_mftUZOYZ'
+  supabaseAnonKey: 'sb_publishable_sVOlHCe58TaO4f5PCntMKQ_mftUZOYZ',
+  // Kuota storage attachment (MB) untuk indikator di Settings. Paket gratis Supabase = 1024 MB.
+  storageQuotaMB: 1024
 };
